@@ -11,18 +11,6 @@
 #include "Widgets/SWindow.h"
 
 namespace {
-bool HasWorkspaceTools() {
-    const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
-    const TSharedPtr<SWindow> Root = Global->GetRootWindow();
-    for (FName Id : {AssistLayout::LeftToolsTabId, AssistLayout::BottomToolsTabId}) {
-        const TSharedPtr<SDockTab> Host = Global->FindExistingLiveTab(Id);
-        if (Host && Root && Host->GetParentWindow() == Root) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // Minor tabs use their owning major editor's menu. Never borrow a menu from a
 // separate editor window, even if its tab manager belongs to a main-window editor.
 TSharedPtr<SDockTab> FindEditorForTab(const TSharedPtr<SDockTab>& Tab) {
@@ -49,12 +37,11 @@ void FAssistWorkspaceMenu::Register() {
     FocusChangingHandle = Slate.OnFocusChanging().AddSP(AsShared(), &FAssistWorkspaceMenu::OnFocusChanging);
     TabForegroundedHandle = FGlobalTabmanager::Get()->OnTabForegrounded_Subscribe(
         FOnActiveTabChanged::FDelegate::CreateSP(AsShared(), &FAssistWorkspaceMenu::OnTabForegrounded));
+    ActiveTabChangedHandle = FGlobalTabmanager::Get()->OnActiveTabChanged_Subscribe(
+        FOnActiveTabChanged::FDelegate::CreateSP(AsShared(), &FAssistWorkspaceMenu::OnActiveTabChanged));
     if (IMainFrameModule* MainFrame = FModuleManager::GetModulePtr<IMainFrameModule>(TEXT("MainFrame"))) {
         MainFrameCreatedHandle = MainFrame->OnMainFrameCreationFinished().AddSP(AsShared(), &FAssistWorkspaceMenu::OnMainFrameCreated);
     }
-    // Poll the selected editor before drawing: native menu updates also happen
-    // during editor construction/window activation, without focus notifications.
-    PreTickHandle = Slate.OnPreTick().AddSP(AsShared(), &FAssistWorkspaceMenu::RefreshMenu);
 }
 
 void FAssistWorkspaceMenu::Unregister() {
@@ -62,17 +49,16 @@ void FAssistWorkspaceMenu::Unregister() {
     if (FSlateApplication::IsInitialized()) {
         FSlateApplication& Slate = FSlateApplication::Get();
         Slate.OnFocusChanging().Remove(FocusChangingHandle);
-        Slate.OnPreTick().Remove(PreTickHandle);
     }
     if (IMainFrameModule* MainFrame = FModuleManager::GetModulePtr<IMainFrameModule>(TEXT("MainFrame"))) {
         MainFrame->OnMainFrameCreationFinished().Remove(MainFrameCreatedHandle);
     }
     FGlobalTabmanager::Get()->OnTabForegrounded_Unsubscribe(TabForegroundedHandle);
+    FGlobalTabmanager::Get()->OnActiveTabChanged_Unsubscribe(ActiveTabChangedHandle);
     FocusChangingHandle.Reset();
     TabForegroundedHandle.Reset();
-    PreTickHandle.Reset();
+    ActiveTabChangedHandle.Reset();
     MainFrameCreatedHandle.Reset();
-    LastEditorTab.Reset();
 }
 
 void FAssistWorkspaceMenu::ObserveTab(const TSharedPtr<SDockTab>& Tab) {
@@ -106,20 +92,35 @@ void FAssistWorkspaceMenu::ObservePath(const FWidgetPath& Path) {
 void FAssistWorkspaceMenu::OnFocusChanging(const FFocusEvent& Event, const FWeakWidgetPath& OldPath,
     const TSharedPtr<SWidget>& OldWidget, const FWidgetPath& NewPath, const TSharedPtr<SWidget>& NewWidget) {
     ObservePath(NewPath);
+    bResolveEditor = true;
 }
 
 void FAssistWorkspaceMenu::OnTabForegrounded(TSharedPtr<SDockTab> NewTab, TSharedPtr<SDockTab> OldTab) {
     ObserveTab(NewTab);
+    bResolveEditor = true;
+}
+
+void FAssistWorkspaceMenu::OnActiveTabChanged(TSharedPtr<SDockTab> OldTab, TSharedPtr<SDockTab> NewTab) {
+    // The tab manager broadcasts before changing its active-tab pointer.
+    bResolveEditor = true;
 }
 
 void FAssistWorkspaceMenu::SuspendTitleBar() {
     const TSharedPtr<SWindow> Window = GuardedWindow.Pin();
-    if (Window && MenuGuard && Window->GetTitleBar() == MenuGuard) {
-        Window->SetTitleBar(MenuGuard->GetOriginal());
+    if (Window) {
+        Window->GetOnWindowActivatedEvent().Remove(WindowActivatedHandle);
+        if (MenuGuard && Window->GetTitleBar() == MenuGuard) {
+            Window->SetTitleBar(MenuGuard->GetOriginal());
+        }
     }
+    WindowActivatedHandle.Reset();
     MenuGuard.Reset();
     GuardedWindow.Reset();
     LastEditorTab.Reset();
+    CurrentEditor.Reset();
+    LevelEditorTab.Reset();
+    bResolveEditor = true;
+    bPresentMenu = false;
 }
 
 float FAssistWorkspaceMenu::GetMenuInset() const {
@@ -137,10 +138,13 @@ void FAssistWorkspaceMenu::OnMainFrameCreated(TSharedPtr<SWindow> Window, bool b
     // Release the old title-bar/menu tree before asset restoration can reuse
     // singleton spawners. Never overwrite a newer native title bar.
     SuspendTitleBar();
-    RefreshMenu(0.0f);
 }
 
-TSharedPtr<SDockTab> FAssistWorkspaceMenu::GetCurrentEditor() const {
+void FAssistWorkspaceMenu::OnWindowActivated() {
+    bResolveEditor = true;
+}
+
+TSharedPtr<SDockTab> FAssistWorkspaceMenu::ResolveEditor(const TSharedPtr<SDockTab>& Level) {
     const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
     const TSharedPtr<SWindow> Root = Global->GetRootWindow();
     if (!Root) {
@@ -151,48 +155,60 @@ TSharedPtr<SDockTab> FAssistWorkspaceMenu::GetCurrentEditor() const {
         Editor = FindEditorForTab(Global->GetActiveTab());
     }
     if (!Editor) {
-        const TSharedPtr<SDockTab> Level = Global->FindExistingLiveTab(FTabId(TEXT("LevelEditor")));
-        if (!Level || !Level->GetParentDockTabStack()) {
-            return nullptr;
-        }
-        const TSharedPtr<SDockTab> Selected = Level->GetParentDockTabStack()->GetSelectedTabFromWell();
+        const TSharedPtr<SDockingTabStack> Stack = Level ? Level->GetParentDockTabStack() : nullptr;
+        const TSharedPtr<SDockTab> Selected = Stack ? Stack->GetSelectedTabFromWell() : nullptr;
         Editor = FindEditorForTab(Selected);
         // A general-purpose tab explicitly docked in the center keeps UE's
         // global menu. Tool-area tabs still cannot take over the editor menu.
         if (!Editor && Selected && !AssistLayout::IsToolTab(Selected) &&
             Selected->GetTabRole() == ETabRole::NomadTab && Selected->GetParentWindow() == Root) {
-            Editor = Selected;
+            return Selected;
         }
+    }
+    if (Editor) {
+        LastEditorTab = Editor;
     }
     return Editor;
 }
 
-void FAssistWorkspaceMenu::RefreshMenu(float DeltaTime) {
-    const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
-    const TSharedPtr<SWindow> Root = Global->GetRootWindow();
-    if (!HasWorkspaceTools() || !Root || !Root->GetTitleBar()) {
-        SuspendTitleBar();
-        return;
+TSharedPtr<SDockTab> FAssistWorkspaceMenu::Update(const TSharedPtr<SWindow>& Root, bool bHasWorkspaceTools,
+    const TSharedPtr<SDockTab>& Level) {
+    if (!bHasWorkspaceTools || !Root || !Root->GetTitleBar()) {
+        if (MenuGuard) {
+            SuspendTitleBar();
+        }
+        return nullptr;
     }
     if (GuardedWindow.Pin() != Root || !MenuGuard || Root->GetTitleBar() != MenuGuard) {
         SuspendTitleBar();
         MenuGuard = MakeShared<FAssistWindowMenuGuard>(Root->GetTitleBar().ToSharedRef());
         GuardedWindow = Root;
         Root->SetTitleBar(MenuGuard);
+        WindowActivatedHandle = Root->GetOnWindowActivatedEvent().AddSP(AsShared(), &FAssistWorkspaceMenu::OnWindowActivated);
     }
+    if (LevelEditorTab.Pin() != Level) {
+        LevelEditorTab = Level;
+        bResolveEditor = true;
+    }
+    TSharedPtr<SDockTab> Editor = CurrentEditor.Pin();
+    const bool bNativeMenuChanged = MenuGuard->TakeRefreshRequest();
+    if (bResolveEditor || bNativeMenuChanged || (Editor && (!Editor->IsForeground() || Editor->GetParentWindow() != Root))) {
+        Editor = ResolveEditor(Level);
+        CurrentEditor = Editor;
+        bResolveEditor = false;
+        bPresentMenu = Editor.IsValid();
+    }
+    if (!Editor || !bPresentMenu) {
+        return Editor;
+    }
+
     FSlateApplication& Slate = FSlateApplication::Get();
-    // SWindow::Construct can reset IsActive while the native window stays active.
-    // Use Slate's active window/focus paths instead of that reconstructed flag.
-    if ((Slate.GetActiveTopLevelWindow() != Root && !Root->HasFocusedDescendants()) || Slate.GetActiveModalWindow()) {
-        return;
-    }
-    const TSharedPtr<SDockTab> Editor = GetCurrentEditor();
-    if (Editor) {
-        if (FindEditorForTab(Editor)) {
-            LastEditorTab = Editor;
-        }
-        MenuGuard->ApplyEditorMenu([&Global, &Editor] {
-            Global->UpdateMainMenu(Editor.ToSharedRef(), true);
+    // Keep a pending update while the window is inactive or a modal is open.
+    if ((Slate.GetActiveTopLevelWindow() == Root || Root->HasFocusedDescendants()) && !Slate.GetActiveModalWindow()) {
+        bPresentMenu = false;
+        MenuGuard->ApplyEditorMenu([&Editor] {
+            FGlobalTabmanager::Get()->UpdateMainMenu(Editor.ToSharedRef(), true);
         });
     }
+    return Editor;
 }

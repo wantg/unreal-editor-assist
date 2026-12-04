@@ -4,7 +4,9 @@
 #include "Serialization/JsonSerializer.h"
 #include "JsonObjectConverter.h"
 #include "Kismet/KismetInternationalizationLibrary.h"
+#include "Editor.h"
 #include "FileHelpers.h"
+#include "LevelEditor.h"
 #include "UnrealEdGlobals.h"
 #include "SAssetView.h"
 #include "AssistStyle.h"
@@ -111,6 +113,7 @@ void FAssistModule::StartupModule() {
             .SetDisplayName(bLeft ? LOCTEXT("LeftTools", "Left Tools") : LOCTEXT("BottomTools", "Bottom Tools"))
             .SetMenuType(ETabSpawnerMenuType::Hidden);
     }
+    FEditorDelegates::OnShutdownPostPackagesSaved.AddRaw(this, &FAssistModule::SaveToolPanelLayoutsBeforeExit);
 
     // https://minifloppy.it/posts/2024/adding-custom-buttons-unreal-editor-toolbars-menus
     // Register a function to be called when menu system is initialized
@@ -123,6 +126,7 @@ void FAssistModule::ShutdownModule() {
     // This function may be called during shutdown to clean up your module.  For modules that support dynamic reloading,
     // we call this function before unloading the module.
 
+    FEditorDelegates::OnShutdownPostPackagesSaved.RemoveAll(this);
     if (FlexibleLayoutTickHandle.IsValid() && FSlateApplication::IsInitialized()) {
         FSlateApplication::Get().OnPreTick().Remove(FlexibleLayoutTickHandle);
     }
@@ -155,6 +159,9 @@ void FAssistModule::ShutdownModule() {
     // unloaded; leave no callbacks into the unloaded plugin on native tabs.
     for (FName Id : {AssistLayout::LeftToolsTabId, AssistLayout::BottomToolsTabId}) {
         if (const TSharedPtr<SDockTab> Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(Id)) {
+            if (const TSharedPtr<SDockingTabStack> Stack = Tab->GetParentDockTabStack()) {
+                AssistWorkspaceChrome::ClearToolDropPreview(Stack.ToSharedRef());
+            }
             const TSharedRef<SWidget> Content = Tab->GetContent();
             if (Content->GetType() == FName(TEXT("SAssistToolPanelHost"))) {
                 StaticCastSharedRef<SAssistToolPanelHost>(Content)->Shutdown();
@@ -397,6 +404,9 @@ void FAssistModule::TrackPressedTab(const FPointerEvent& Event) {
         return;
     }
     PressedTab.Reset();
+    if (!LeftToolsTab.IsValid() || !BottomToolsTab.IsValid()) {
+        return;
+    }
     FSlateApplication& Slate = FSlateApplication::Get();
     if (Slate.IsDragDropping()) {
         return;
@@ -420,19 +430,24 @@ void FAssistModule::UpdateFlexibleLayout(float DeltaTime) {
     if (!FSlateApplication::IsInitialized()) {
         return;
     }
+    const TSharedPtr<SWindow> Root = FGlobalTabmanager::Get()->GetRootWindow();
+    const TSharedPtr<SDockTab> Left = LeftToolsTab.Pin();
+    const TSharedPtr<SDockTab> Bottom = BottomToolsTab.Pin();
+    const bool bLeftIsInRoot = Root && Left && Left->GetParentWindow() == Root;
+    const bool bBottomIsInRoot = Root && Bottom && Bottom->GetParentWindow() == Root;
+    const bool bHasWorkspaceTools = bLeftIsInRoot || bBottomIsInRoot;
+    static const FName LevelEditorModuleName(TEXT("LevelEditor"));
+    const FLevelEditorModule* LevelEditor = bHasWorkspaceTools ? FModuleManager::GetModulePtr<FLevelEditorModule>(LevelEditorModuleName) : nullptr;
+    const TSharedPtr<SDockTab> Level = LevelEditor ? LevelEditor->GetLevelEditorTab() : nullptr;
+    const TSharedPtr<SDockTab> Editor = WorkspaceMenu ? WorkspaceMenu->Update(Root, bHasWorkspaceTools, Level) : nullptr;
+    if (!bLeftIsInRoot || !bBottomIsInRoot || !Level || Level->GetParentWindow() != Root) {
+        StatusBarHost.Reset();
+        return;
+    }
     if (!StatusBarHost) {
         StatusBarHost = MakeShared<FAssistStatusBarHost>();
     }
-    StatusBarHost->Update(WorkspaceMenu ? WorkspaceMenu->GetCurrentEditor() : nullptr);
-    const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
-    const TSharedPtr<SWindow> Root = Global->GetRootWindow();
-    const TSharedPtr<SDockTab> Left = Global->FindExistingLiveTab(AssistLayout::LeftToolsTabId);
-    const TSharedPtr<SDockTab> Bottom = Global->FindExistingLiveTab(AssistLayout::BottomToolsTabId);
-    const TSharedPtr<SDockTab> Level = Global->FindExistingLiveTab(FTabId(TEXT("LevelEditor")));
-    if (!Root || !Left || !Bottom || !Level || Left->GetParentWindow() != Root ||
-        Bottom->GetParentWindow() != Root || Level->GetParentWindow() != Root) {
-        return;
-    }
+    StatusBarHost->Update(Root.ToSharedRef(), Left.ToSharedRef(), Level.ToSharedRef(), Editor);
     const float MenuInset = WorkspaceMenu ? WorkspaceMenu->GetMenuInset() : 30.0f;
     FSlateApplication& Slate = FSlateApplication::Get();
     const TSharedPtr<FDragDropOperation> Drag = Slate.GetDragDroppingContent();
@@ -443,18 +458,36 @@ void FAssistModule::UpdateFlexibleLayout(float DeltaTime) {
     if (!bDockingDrag && !Slate.GetPressedMouseButtons().Contains(EKeys::LeftMouseButton)) {
         PressedTab.Reset();
     }
-    const auto UpdateHost = [&DraggedTab](const TSharedPtr<SDockTab>& Host, float Inset) {
+    const auto UpdateHost = [&DraggedTab](const TSharedPtr<SDockTab>& Host, float Inset, bool bCompactEmptyTarget) {
         const TSharedRef<SWidget> Content = Host->GetContent();
         const TSharedPtr<SDockingTabStack> Stack = Host->GetParentDockTabStack();
         if (Stack && Content->GetType() == FName(TEXT("SAssistToolPanelHost"))) {
             const TSharedRef<SAssistToolPanelHost> Tools = StaticCastSharedRef<SAssistToolPanelHost>(Content);
-            AssistWorkspaceChrome::UpdateToolHost(Stack.ToSharedRef(), Inset, Tools->HasOpenTools(), Tools->CanAcceptTab(DraggedTab));
+            AssistWorkspaceChrome::UpdateToolHost(Stack.ToSharedRef(), Inset, Tools->HasOpenTools(),
+                Tools->CanAcceptTab(DraggedTab), bCompactEmptyTarget);
         }
     };
-    UpdateHost(Left, MenuInset);
-    UpdateHost(Bottom, 0.0f);
+    UpdateHost(Left, MenuInset, true);
+    UpdateHost(Bottom, 0.0f, false);
     if (const TSharedPtr<SDockingTabStack> Stack = Level->GetParentDockTabStack()) {
         AssistWorkspaceChrome::ReserveEditorMenu(Stack.ToSharedRef(), MenuInset);
+    }
+}
+
+void FAssistModule::SaveToolPanelLayoutsBeforeExit() {
+    const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
+    if (!Global->CanSavePersistentLayouts() || !FSlateApplication::IsInitialized() || FSlateApplication::Get().IsDragDropping()) {
+        return;
+    }
+
+    // Cmd+Q and File > Exit can skip the main window's normal layout save.
+    // Save the embedded managers before their widgets are torn down.
+    for (FName Id : {AssistLayout::LeftToolsTabId, AssistLayout::BottomToolsTabId}) {
+        if (const TSharedPtr<SDockTab> Tab = Global->FindExistingLiveTab(Id)) {
+            if (const TSharedPtr<FTabManager> Manager = Global->GetTabManagerForMajorTab(Tab)) {
+                Manager->SavePersistentLayout();
+            }
+        }
     }
 }
 
@@ -469,6 +502,7 @@ TSharedRef<SDockTab> FAssistModule::SpawnToolHost(const FSpawnTabArgs& Args, boo
     const TSharedRef<SAssistToolPanelHost> Content = SNew(SAssistToolPanelHost, Tab, bLeft);
     Tab->SetContent(Content);
     Tab->SetOnPersistVisualState(SDockTab::FOnPersistVisualState::CreateSP(Content, &SAssistToolPanelHost::RequestSave));
+    (bLeft ? LeftToolsTab : BottomToolsTab) = Tab;
     return Tab;
 }
 

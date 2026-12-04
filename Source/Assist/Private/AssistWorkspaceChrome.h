@@ -24,6 +24,9 @@ void SynchronizeMacWindowGeometry(const TSharedRef<SWindow>& Window);
 // structural hosts to a stable menu spacer (left) or zero-height header (bottom).
 // Empty hosts collapse without removing their saved docking layout or size.
 // Show them only when they can accept the current native tab drag.
-bool UpdateToolHost(const TSharedRef<SDockingTabStack>& Stack, float MenuInset, bool bHasTools = true, bool bCanAcceptDrag = false);
+// The left host uses a compact drop target while it has no tools.
+bool UpdateToolHost(const TSharedRef<SDockingTabStack>& Stack, float MenuInset, bool bHasTools = true,
+    bool bCanAcceptDrag = false, bool bCompactEmptyTarget = false);
+void ClearToolDropPreview(const TSharedRef<SDockingTabStack>& Stack);
 bool ReserveEditorMenu(const TSharedRef<SDockingTabStack>& Stack, float MenuInset);
 }

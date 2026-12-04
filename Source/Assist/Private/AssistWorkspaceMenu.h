@@ -18,7 +18,7 @@ class FAssistWorkspaceMenu : public TSharedFromThis<FAssistWorkspaceMenu> {
     void Unregister();
     void SuspendTitleBar();
     float GetMenuInset() const;
-    TSharedPtr<SDockTab> GetCurrentEditor() const;
+    TSharedPtr<SDockTab> Update(const TSharedPtr<SWindow>& Root, bool bHasWorkspaceTools, const TSharedPtr<SDockTab>& Level);
 
    private:
     void ObserveTab(const TSharedPtr<SDockTab>& Tab);
@@ -26,14 +26,21 @@ class FAssistWorkspaceMenu : public TSharedFromThis<FAssistWorkspaceMenu> {
     void OnFocusChanging(const FFocusEvent& Event, const FWeakWidgetPath& OldPath,
         const TSharedPtr<SWidget>& OldWidget, const FWidgetPath& NewPath, const TSharedPtr<SWidget>& NewWidget);
     void OnTabForegrounded(TSharedPtr<SDockTab> NewTab, TSharedPtr<SDockTab> OldTab);
+    void OnActiveTabChanged(TSharedPtr<SDockTab> OldTab, TSharedPtr<SDockTab> NewTab);
     void OnMainFrameCreated(TSharedPtr<SWindow> Window, bool bStartupDialog);
-    void RefreshMenu(float DeltaTime);
+    void OnWindowActivated();
+    TSharedPtr<SDockTab> ResolveEditor(const TSharedPtr<SDockTab>& Level);
 
     TWeakPtr<SDockTab> LastEditorTab;
+    TWeakPtr<SDockTab> CurrentEditor;
+    TWeakPtr<SDockTab> LevelEditorTab;
     TWeakPtr<SWindow> GuardedWindow;
     TSharedPtr<FAssistWindowMenuGuard> MenuGuard;
     FDelegateHandle FocusChangingHandle;
     FDelegateHandle TabForegroundedHandle;
+    FDelegateHandle ActiveTabChangedHandle;
     FDelegateHandle MainFrameCreatedHandle;
-    FDelegateHandle PreTickHandle;
+    FDelegateHandle WindowActivatedHandle;
+    bool bResolveEditor = true;
+    bool bPresentMenu = false;
 };

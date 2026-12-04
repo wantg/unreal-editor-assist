@@ -67,7 +67,11 @@ bool FAssistMenuGuardTest::RunTest(const FString& Parameters) {
     TestEqual(TEXT("One native menu update occurred"), Native->MenuUpdates, 1);
 
     Guard.UpdateWindowMenu(nullptr);
+    Guard.UpdateWindowMenu(EditorMenu);
+    TestFalse(TEXT("Empty and duplicate native menus leave the selection clean"), Guard.TakeRefreshRequest());
     Guard.UpdateWindowMenu(OtherMenu);
+    TestTrue(TEXT("A newly built native menu requests a refresh of the selected editor"), Guard.TakeRefreshRequest());
+    TestFalse(TEXT("The refresh request is consumed once"), Guard.TakeRefreshRequest());
     Guard.SetAllowMenuBar(false);
     TestTrue(TEXT("Tool/foreign updates cannot replace the editor menu"), Native->Presented == EditorMenu);
     TestTrue(TEXT("Docking refreshes cannot hide the workspace menu row"), Native->bMenuAllowed);
@@ -140,12 +144,14 @@ bool FAssistEmptyToolRegionTest::RunTest(const FString& Parameters) {
         const TSharedRef<SSplitter> Splitter = SNew(SSplitter).Orientation(Orientation).PhysicalSplitterHandleSize(5.0f)
             + SSplitter::Slot().Value(TAttribute<float>(Host, &SDockingNode::GetSizeCoefficient))[Host]
             + SSplitter::Slot().Value(0.8f)[Editor];
-        const FVector2D Size(1000, 700);
+        const FVector2D Size(1800, 700);
         const FGeometry Geometry = FGeometry::MakeRoot(Size, FSlateLayoutTransform());
-        const int32 Axis = Orientation == Orient_Horizontal ? 0 : 1;
-        const float Inset = Orientation == Orient_Horizontal ? 30.0f : 0.0f;
+        const bool bLeft = Orientation == Orient_Horizontal;
+        const int32 Axis = bLeft ? 0 : 1;
+        const float Inset = bLeft ? 30.0f : 0.0f;
+        const float DockedSize = (static_cast<float>(Size[Axis]) - 5.0f) * 0.2f;
 
-        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, false);
+        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, false, bLeft);
         Splitter->SlatePrepass(1.0f);
         FArrangedChildren Empty(EVisibility::Visible);
         Splitter->ArrangeChildren(Geometry, Empty);
@@ -155,19 +161,27 @@ bool FAssistEmptyToolRegionTest::RunTest(const FString& Parameters) {
         TestTrue(TEXT("The editor occupies all space, including the former divider"), Empty[0].Geometry.GetLocalSize().Equals(Size));
         TestTrue(TEXT("Collapsing retains the user's saved splitter ratio"), FMath::IsNearlyEqual(Host->GetSizeCoefficient(), 0.2f));
 
-        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, true);
+        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, true, bLeft);
         Splitter->SlatePrepass(1.0f);
         FArrangedChildren DragTargets(EVisibility::Visible);
         Splitter->ArrangeChildren(Geometry, DragTargets);
         if (!TestEqual(TEXT("A native tab drag exposes the empty docking target"), DragTargets.Num(), 2)) {
             return false;
         }
-        TestTrue(TEXT("The exposed target reuses its original size"),
-            FMath::IsNearlyEqual(static_cast<float>(DragTargets[0].Geometry.GetLocalSize()[Axis]), (static_cast<float>(Size[Axis]) - 5.0f) * 0.2f));
-        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, false);
+        TestEqual(TEXT("The left drop target has a compact width and the bottom keeps its normal height"),
+            static_cast<float>(DragTargets[0].Geometry.GetLocalSize()[Axis]), bLeft ? 208.0f : DockedSize);
+        TestEqual(TEXT("Preview sizing preserves the saved docking coefficient"), Host->GetSizeCoefficient(), 0.2f);
+        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, false, bLeft);
         TestTrue(TEXT("An unfilled target collapses after the drag ends"), Host->GetVisibility() == EVisibility::Collapsed);
-        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, true, false);
+        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, false, true, bLeft);
+        AssistWorkspaceChrome::UpdateToolHost(Host, Inset, true, false, bLeft);
         TestTrue(TEXT("A docked or reopened tool reveals its host"), Host->GetVisibility() == EVisibility::Visible);
+        Splitter->SlatePrepass(1.0f);
+        FArrangedChildren Docked(EVisibility::Visible);
+        Splitter->ArrangeChildren(Geometry, Docked);
+        if (TestEqual(TEXT("The docked tool and the editor are both visible"), Docked.Num(), 2)) {
+            TestEqual(TEXT("The docked tool uses its saved size"), static_cast<float>(Docked[0].Geometry.GetLocalSize()[Axis]), DockedSize);
+        }
     }
     return true;
 }

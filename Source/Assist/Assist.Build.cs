@@ -38,6 +38,7 @@ public class Assist : ModuleRules
 				"InputCore",
 				"EditorFramework",
 				"UnrealEd",
+				"LevelEditor",
 				"MainFrame",
 				"ToolMenus",
 				"CoreUObject",

@@ -16,7 +16,13 @@ void FAssistWindowMenuGuard::UpdateWindowMenu(TSharedPtr<SWidget> MenuContent) {
     // Local tool managers send nullptr when they do not own a menu. New asset
     // editors also do this before building their menu. Keep the current menu
     // until the selected editor supplies a valid replacement.
-    if (!bApplyingEditorMenu || !MenuContent || MenuContent == SNullWidget::NullWidget || PresentedMenu.Pin() == MenuContent) {
+    if (!MenuContent || MenuContent == SNullWidget::NullWidget || PresentedMenu.Pin() == MenuContent) {
+        return;
+    }
+    if (!bApplyingEditorMenu) {
+        // An editor can finish building its menu after the focus notification.
+        // Ask the workspace to present the selected editor's menu before paint.
+        bRefreshRequested = true;
         return;
     }
     Original->SetAllowMenuBar(true);
@@ -37,6 +43,12 @@ void FAssistWindowMenuGuard::SetAllowMenuBar(bool bAllow) {
 void FAssistWindowMenuGuard::ApplyEditorMenu(TFunctionRef<void()> Update) {
     TGuardValue<bool> Applying(bApplyingEditorMenu, true);
     Update();
+}
+
+bool FAssistWindowMenuGuard::TakeRefreshRequest() {
+    const bool bRequested = bRefreshRequested;
+    bRefreshRequested = false;
+    return bRequested;
 }
 
 float FAssistWindowMenuGuard::GetMenuInset() const {

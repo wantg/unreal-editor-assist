@@ -1,15 +1,16 @@
 #include "AssistStatusBarHost.h"
-#include "AssistLayout.h"
 
 #include "Framework/Docking/SDockingTabStack.h"
 #include "Framework/Docking/TabManager.h"
+#include "HAL/PlatformTime.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "Widgets/Layout/SBox.h"
-#include "Widgets/Layout/SSplitter.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
 
 namespace {
+constexpr double StatusBarRetryInterval = 0.5;
+
 TSharedPtr<SWidget> FindStatusBar(const TSharedRef<SWidget>& Widget) {
     if (Widget->GetType() == FName(TEXT("SStatusBar"))) {
         return Widget;
@@ -136,16 +137,16 @@ void FAssistStatusBarHost::Restore() {
     OriginalPlaceholder.Reset();
     HostedStatusBar.Reset();
     HostedEditor.Reset();
+    UnmatchedWindow.Reset();
+    UnmatchedEditor.Reset();
+    UnmatchedContent.Reset();
+    RetryStatusBarAt = 0.0;
 }
 
-void FAssistStatusBarHost::Update(const TSharedPtr<SDockTab>& Editor) {
+void FAssistStatusBarHost::Update(const TSharedRef<SWindow>& Window, const TSharedRef<SDockTab>& LeftHost,
+    const TSharedRef<SDockTab>& Level, const TSharedPtr<SDockTab>& Editor) {
     const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
-    const TSharedPtr<SWindow> Window = Global->GetRootWindow();
-    const TSharedPtr<SDockTab> LeftHost = Global->FindExistingLiveTab(AssistLayout::LeftToolsTabId);
-    const TSharedPtr<SDockTab> Level = Global->FindExistingLiveTab(FTabId(TEXT("LevelEditor")));
-    if (!Window || !LeftHost || !Level || LeftHost->GetTabManagerPtr() != Global ||
-        LeftHost->GetParentWindow() != Window || Level->GetParentWindow() != Window ||
-        LeftHost->GetDockArea() != Level->GetDockArea() || !Global->FindExistingLiveTab(AssistLayout::BottomToolsTabId)) {
+    if (LeftHost->GetTabManagerPtr() != Global || LeftHost->GetDockArea() != Level->GetDockArea()) {
         Restore();
         return;
     }
@@ -155,18 +156,32 @@ void FAssistStatusBarHost::Update(const TSharedPtr<SDockTab>& Editor) {
         Restore();
         return;
     }
-    if (!Editor || Editor->GetParentWindow() != Window || !Global->GetTabManagerForMajorTab(Editor)) {
+    if (!Editor || Editor->GetParentWindow() != Window) {
         Restore();
         return;
     }
-    if (HostedEditor.Pin() == Editor && IsInstalled(Window.ToSharedRef()) &&
-        IsInside(OriginalOwner.Pin(), Editor->GetContent())) {
+    const TSharedRef<SWidget> EditorContent = Editor->GetContent();
+    if (HostedEditor.Pin() == Editor && IsInstalled(Window) && IsInside(OriginalOwner.Pin(), EditorContent)) {
         return;
     }
+
+    // Some editors construct their status bar after opening the tab. Retry a
+    // missing or unsupported bar without scanning the same widget tree on every tick.
+    const double Now = FPlatformTime::Seconds();
+    if (Now < RetryStatusBarAt && UnmatchedWindow.Pin() == Window && UnmatchedEditor.Pin() == Editor &&
+        UnmatchedContent.Pin() == EditorContent) {
+        return;
+    }
+
     Restore();
-    if (const TSharedPtr<SWidget> Bar = FindStatusBar(Editor->GetContent())) {
-        if (Attach(Window.ToSharedRef(), Bar.ToSharedRef())) {
+    if (Global->GetTabManagerForMajorTab(Editor)) {
+        if (const TSharedPtr<SWidget> Bar = FindStatusBar(EditorContent); Bar && Attach(Window, Bar.ToSharedRef())) {
             HostedEditor = Editor;
+            return;
         }
     }
+    UnmatchedWindow = Window;
+    UnmatchedEditor = Editor;
+    UnmatchedContent = EditorContent;
+    RetryStatusBarAt = Now + StatusBarRetryInterval;
 }

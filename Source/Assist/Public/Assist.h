@@ -39,6 +39,7 @@ class FAssistModule : public IModuleInterface {
     void ReloadAsset(const FToolMenuContext& Context, bool bLevelEditor);
     bool CanReloadAsset(const FToolMenuContext& Context, bool bLevelEditor) const;
     void SetFlexibleLayout();
+    void SaveToolPanelLayoutsBeforeExit();
     TSharedRef<SDockTab> SpawnToolHost(const FSpawnTabArgs& Args, bool bLeft);
     void AddDefaultEditorLayoutShortcut(FToolMenuSection& Section);
     void ReloadEditorLayout();
@@ -55,6 +56,8 @@ class FAssistModule : public IModuleInterface {
     FDelegateHandle AssetEditorMenusInitHandle;
     FDelegateHandle FlexibleLayoutTickHandle;
     FDelegateHandle TabMouseDownHandle;
+    TWeakPtr<SDockTab> LeftToolsTab;
+    TWeakPtr<SDockTab> BottomToolsTab;
     TWeakPtr<SDockTab> PressedTab;
     TSharedPtr<FAssistWorkspaceMenu> WorkspaceMenu;
     TSharedPtr<FAssistStatusBarHost> StatusBarHost;

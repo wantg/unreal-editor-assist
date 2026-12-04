@@ -13,7 +13,8 @@ class SWindow;
 class FAssistStatusBarHost {
    public:
     ~FAssistStatusBarHost();
-    void Update(const TSharedPtr<SDockTab>& Editor);
+    void Update(const TSharedRef<SWindow>& Window, const TSharedRef<SDockTab>& LeftHost,
+        const TSharedRef<SDockTab>& Level, const TSharedPtr<SDockTab>& Editor);
     void Restore();
 
     // Moves a status bar from its native vertical-box slot; also used by the
@@ -30,4 +31,9 @@ class FAssistStatusBarHost {
     TWeakPtr<SWidget> HostedStatusBar;
     TWeakPtr<SDockTab> HostedEditor;
     FMargin OriginalPadding;
+
+    TWeakPtr<SWindow> UnmatchedWindow;
+    TWeakPtr<SDockTab> UnmatchedEditor;
+    TWeakPtr<SWidget> UnmatchedContent;
+    double RetryStatusBarAt = 0.0;
 };

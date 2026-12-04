@@ -13,6 +13,7 @@ class FAssistWindowMenuGuard : public IWindowTitleBar {
     virtual void SetAllowMenuBar(bool bAllow) override;
 
     void ApplyEditorMenu(TFunctionRef<void()> Update);
+    bool TakeRefreshRequest();
     TSharedRef<IWindowTitleBar> GetOriginal() const { return Original; }
     float GetMenuInset() const;
 
@@ -20,4 +21,5 @@ class FAssistWindowMenuGuard : public IWindowTitleBar {
     TSharedRef<IWindowTitleBar> Original;
     TWeakPtr<SWidget> PresentedMenu;
     bool bApplyingEditorMenu = false;
+    bool bRefreshRequested = false;
 };

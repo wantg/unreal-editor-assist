@@ -7,6 +7,47 @@
 
 namespace {
 const FName HeaderTag(TEXT("Assist.WorkspaceHeader"));
+constexpr float LeftToolDropWidth = 208.0f;
+
+class FToolDropPreview : public ISlateMetaData {
+public:
+    SLATE_METADATA_TYPE(FToolDropPreview, ISlateMetaData)
+
+    explicit FToolDropPreview(const TSharedPtr<SWidget>& InSplitter) : Splitter(InSplitter) {}
+
+    TWeakPtr<SWidget> Splitter;
+};
+
+void UpdateLeftToolDropWidth(const TSharedRef<SDockingTabStack>& Stack, bool bShowPreview) {
+    TSharedPtr<FToolDropPreview> Preview = Stack->GetMetaData<FToolDropPreview>();
+    const TSharedPtr<SWidget> Parent = Stack->GetParentWidget();
+    if (Preview && Preview->Splitter.Pin() != Parent) {
+        Stack->RemoveMetaData(Preview.ToSharedRef());
+        Preview.Reset();
+    }
+    if (bShowPreview == Preview.IsValid() || !Parent || Parent->GetType() != FName(TEXT("SSplitter"))) {
+        return;
+    }
+
+    const TSharedPtr<SSplitter> Splitter = StaticCastSharedPtr<SSplitter>(Parent);
+    for (int32 Index = 0; Index < Splitter->GetChildren()->Num(); ++Index) {
+        SSplitter::FSlot& Slot = Splitter->SlotAt(Index);
+        if (Slot.GetWidget() != Stack) {
+            continue;
+        }
+        // Change the live slot only. Dock layouts persist the node's own size.
+        if (bShowPreview) {
+            Slot.SetSizeValue(0.0f);
+            Slot.SetMinSize(LeftToolDropWidth);
+            Stack->AddMetadata(MakeShared<FToolDropPreview>(Parent));
+        } else {
+            Slot.SetSizeValue(TAttribute<float>(Stack, &SDockingNode::GetSizeCoefficient));
+            Slot.SetMinSize(TAttribute<float>(Stack, &SDockingNode::GetNodeMinSize));
+            Stack->RemoveMetaData(Preview.ToSharedRef());
+        }
+        return;
+    }
+}
 
 TSharedPtr<SVerticalBox> FindBody(const TSharedRef<SDockingTabStack>& Stack) {
     FChildren* const Children = Stack->GetChildren();
@@ -49,7 +90,8 @@ void AssistWorkspaceChrome::FinishMainFrameReconstruction(const TSharedRef<SWind
     Window->InvalidateRootChildOrder();
 }
 
-bool AssistWorkspaceChrome::UpdateToolHost(const TSharedRef<SDockingTabStack>& Stack, float MenuInset, bool bHasTools, bool bCanAcceptDrag) {
+bool AssistWorkspaceChrome::UpdateToolHost(const TSharedRef<SDockingTabStack>& Stack, float MenuInset, bool bHasTools,
+    bool bCanAcceptDrag, bool bCompactEmptyTarget) {
     const TSharedPtr<SVerticalBox> Body = FindBody(Stack);
     if (!Body) {
         return false;
@@ -77,10 +119,17 @@ bool AssistWorkspaceChrome::UpdateToolHost(const TSharedRef<SDockingTabStack>& S
     } else {
         Spacer->SetHeightOverride(MenuInset);
     }
+    if (bCompactEmptyTarget) {
+        UpdateLeftToolDropWidth(Stack, !bHasTools && bCanAcceptDrag);
+    }
     // Collapse the splitter child, not just its content, so no width/height or
     // resize handle remains. Keep the node/coefficient for subsequent docking.
     Stack->SetVisibility(bHasTools || bCanAcceptDrag ? EVisibility::Visible : EVisibility::Collapsed);
     return true;
+}
+
+void AssistWorkspaceChrome::ClearToolDropPreview(const TSharedRef<SDockingTabStack>& Stack) {
+    UpdateLeftToolDropWidth(Stack, false);
 }
 
 bool AssistWorkspaceChrome::ReserveEditorMenu(const TSharedRef<SDockingTabStack>& Stack, float MenuInset) {
