@@ -45,6 +45,8 @@ public class Assist : ModuleRules
 				"Engine",
 				"Slate",
 				"SlateCore",
+				"AssetTools",
+				"DesktopPlatform",
 				"Json",
 				"JsonUtilities",
 				"ApplicationCore",

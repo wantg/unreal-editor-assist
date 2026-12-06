@@ -9,6 +9,13 @@
 
 构建产物位于插件目录下的 `Build/`，不会自动回写原插件的 `Binaries`。要使用新版本，安装 `Build/` 中的插件并重启 UE。`Build.sh` 自动识别脚本所在目录中唯一的 `.uplugin` 文件，可直接复制到其他插件根目录使用；未找到或找到多个时会报错退出。Windows 脚本仍指定 `Assist.uplugin`。
 
+在内容浏览器右键点击 Data Asset（包括 Primary Data Asset 和自定义派生类型），即可在 **Data Actions** 中导入和导出 JSON。
+
+- **Export as JSON** 选择保存位置并导出当前资产的数据。
+- **Reimport With New File** 选择 JSON 文件并导入到现有资产。首次导入也使用此操作。导入成功后保存资产，UE 下次打开时会保留源文件关联。
+- **Reimport** 重新读取关联的 JSON。源文件已移动时，可重新选择文件。
+- **Open Source Location** 打开源文件所在的文件夹。**Open Source Data** 按 DataTable 的顺序查找同名的 `.xls`、`.xlsm`、`.csv`、`.json` 文件，并打开第一个匹配项。
+
 重新编译插件并重启编辑器后，在 **Assist → Flexible Layout** 启用自由工作区布局（实验功能）：
 
 - 左侧是通用工具面板区，首次默认放 Content Browser 1，占窗口宽度的 20%。

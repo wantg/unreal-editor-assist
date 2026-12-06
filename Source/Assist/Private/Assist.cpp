@@ -12,6 +12,8 @@
 #include "AssistStyle.h"
 #include "Styling/AppStyle.h"
 #include "AssistLayout.h"
+#include "AssistDataAssetMenu.h"
+#include "AssistDataAssetSource.h"
 #include "AssistEditorContext.h"
 #include "AssistWorkspaceMenu.h"
 #include "AssistWorkspaceChrome.h"
@@ -105,6 +107,7 @@ void FAssistModule::StartupModule() {
     init();
     FAssistStyle::Initialize();
     FAssistStyle::ReloadTextures();
+    AssistDataAssetSource::Startup();
 
     const TSharedRef<FGlobalTabmanager> Global = FGlobalTabmanager::Get();
     for (bool bLeft : {true, false}) {
@@ -179,6 +182,7 @@ void FAssistModule::ShutdownModule() {
 
     // Unregister all our menu extensions
     UToolMenus::UnregisterOwner(this);
+    AssistDataAssetSource::Shutdown();
 
     FAssistStyle::Shutdown();
 }
@@ -195,6 +199,11 @@ void FAssistModule::init() {
 }
 
 void FAssistModule::RegisterMenus() {
+    {
+        FToolMenuOwnerScoped OwnerScoped(this);
+        AssistDataAssetMenu::Register();
+    }
+
     if (!WorkspaceMenu && FSlateApplication::IsInitialized()) {
         WorkspaceMenu = MakeShared<FAssistWorkspaceMenu>();
         WorkspaceMenu->Register();
