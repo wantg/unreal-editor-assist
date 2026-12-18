@@ -41,6 +41,7 @@ public class Assist : ModuleRules
 				"LevelEditor",
 				"MainFrame",
 				"ToolMenus",
+				"PropertyEditor",
 				"CoreUObject",
 				"Engine",
 				"Slate",

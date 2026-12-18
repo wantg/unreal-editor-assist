@@ -54,3 +54,11 @@ Assist 菜单除了配置中的编辑器，还会在标准 `FAssetEditorToolkit`
 菜单注册日志使用 `LogAssist` 分类：`Asset editor menu hook registered.` 表示事件已绑定；首次打开未在配置中注册的编辑器时，`Registered asset editor menu: AssetEditor.<实际菜单名>.MainMenu` 表示该类型已完成注册。
 
 **Assist → Reload** 直接使用打开该菜单的 toolkit 上下文，重载该编辑器涉及的资源包，并对同一包去重；不依赖窗口焦点或遍历其他已打开的编辑器。上下文缺失或编辑器已关闭时禁用操作；只有关卡编辑器菜单的 Reload 才以当前关卡为目标。Play / Simulate 期间不执行资源重载。
+
+## Common Preferences
+
+在 **Assist** 菜单的 **Preferences** 分组中打开 **Common Preferences**。常用的多人游戏设置位于面板内的 **Editor Preferences → Level Editor → Play**。
+
+- 选项较少的设置使用单选按钮组，直接列出所有选项，点击即可切换。当前用于 **Play Net Mode**、**Play Number Of Clients**、**Emulation Target** 和 **Network Emulation Profile**。组内按钮按最长标签统一宽度。
+- **Run Under One Process** 是布尔开关，沿用 UE 原生复选框。
+- 手动验证过关闭面板后撤销修改的场景，重启 UE 后仍会读取撤销后的设置值。

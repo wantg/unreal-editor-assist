@@ -12,6 +12,7 @@
 #include "AssistStyle.h"
 #include "Styling/AppStyle.h"
 #include "AssistLayout.h"
+#include "AssistCommonPreferences.h"
 #include "AssistDataAssetMenu.h"
 #include "AssistDataAssetSource.h"
 #include "AssistEditorContext.h"
@@ -116,6 +117,7 @@ void FAssistModule::StartupModule() {
             .SetDisplayName(bLeft ? LOCTEXT("LeftTools", "Left Tools") : LOCTEXT("BottomTools", "Bottom Tools"))
             .SetMenuType(ETabSpawnerMenuType::Hidden);
     }
+    AssistCommonPreferences::Register();
     FEditorDelegates::OnShutdownPostPackagesSaved.AddRaw(this, &FAssistModule::SaveToolPanelLayoutsBeforeExit);
 
     // https://minifloppy.it/posts/2024/adding-custom-buttons-unreal-editor-toolbars-menus
@@ -182,6 +184,7 @@ void FAssistModule::ShutdownModule() {
 
     // Unregister all our menu extensions
     UToolMenus::UnregisterOwner(this);
+    AssistCommonPreferences::Shutdown();
     AssistDataAssetSource::Shutdown();
 
     FAssistStyle::Shutdown();
@@ -344,6 +347,14 @@ void FAssistModule::RegisterEditorMenu(const FString& MenuModule) {
 
     SectionLayout.AddDynamicEntry("DefaultEditorLayoutShortcut",
         FNewToolMenuSectionDelegate::CreateRaw(this, &FAssistModule::AddDefaultEditorLayoutShortcut));
+
+    FToolMenuSection& SectionPreferences = AssistMenu->AddSection("Preferences", LOCTEXT("PreferencesSection", "Preferences"));
+    SectionPreferences.AddEntry(FToolMenuEntry::InitMenuEntry(
+        "CommonPreferences",
+        LOCTEXT("CommonPreferences", "Common Preferences"),
+        LOCTEXT("CommonPreferencesTooltip", "Open the Common Preferences panel."),
+        FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Settings"),
+        FExecuteAction::CreateStatic(&AssistCommonPreferences::Invoke)));
 
     FString UserName;
     FString HomeDir;
